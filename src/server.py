@@ -9,7 +9,13 @@ from urllib.parse import parse_qsl, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.shortener import expand, shorten, url_table_snapshot
+from src.shortener import (
+    configure_table,
+    expand,
+    shorten,
+    table_type,
+    url_table_snapshot,
+)
 
 
 _MAX_FORM_BYTES = 32768
@@ -157,24 +163,41 @@ class ShortenerHandler(BaseHTTPRequestHandler):
 
     def _table_page(self) -> str:
         capacity, buckets = url_table_snapshot()
+        linear_probing = table_type() == "linear_probing"
+        section_name = "Slot" if linear_probing else "Bucket"
         sections = [
-            f"<h1>Hash table</h1><p>Capacity: {capacity}</p>"
+            f"<h1>{'Linear probing' if linear_probing else 'Hash table'}</h1>"
+            f"<p>Capacity: {capacity}</p>"
         ]
         for bucket_index, entries in enumerate(buckets):
+            if linear_probing and not entries:
+                continue
             sections.append(
-                f'<section class="bucket"><h2>Bucket {bucket_index}</h2>'
+                f'<section class="bucket"><h2>{section_name} {bucket_index}</h2>'
             )
             if not entries:
                 sections.append('<p class="empty">Empty</p></section>')
                 continue
 
-            sections.append('<div class="chain">')
+            if not linear_probing:
+                sections.append('<div class="chain">')
             for entry_index, (url, code) in enumerate(entries):
-                if entry_index:
+                if entry_index and not linear_probing:
                     sections.append(
                         '<span class="arrow" aria-hidden="true">&rarr;</span>'
                     )
                 short_url = self._short_url(code)
+                trace_title = (
+                    "Horner hash and linear probe calculation"
+                    if linear_probing
+                    else "Horner hash calculation"
+                )
+                trace = self._hash_trace(
+                    url,
+                    capacity,
+                    linear_probing=linear_probing,
+                    target_slot=bucket_index,
+                )
                 sections.append(
                     '<article class="node">'
                     '<span class="node-label">URL key</span>'
@@ -184,16 +207,23 @@ class ShortenerHandler(BaseHTTPRequestHandler):
                     '<span class="node-label">Short link</span>'
                     f'<a href="{html.escape(short_url, quote=True)}">'
                     f"{html.escape(short_url)}</a>"
-                    '<details><summary>Horner hash calculation</summary>'
-                    f'<pre class="hash-trace">{html.escape(self._hash_trace(url, capacity))}'
+                    f"<details><summary>{trace_title}</summary>"
+                    f'<pre class="hash-trace">{html.escape(trace)}'
                     "</pre></details></article>"
                 )
-            sections.append("</div></section>")
+            if not linear_probing:
+                sections.append("</div>")
+            sections.append("</section>")
 
         return "".join(sections)
 
     @staticmethod
-    def _hash_trace(key: str, capacity: int) -> str:
+    def _hash_trace(
+        key: str,
+        capacity: int,
+        linear_probing: bool = False,
+        target_slot: int | None = None,
+    ) -> str:
         value = 0
         steps = ["h0 = 0"]
         for position, character in enumerate(key, start=1):
@@ -203,6 +233,19 @@ class ShortenerHandler(BaseHTTPRequestHandler):
                 f"h{position} = ({previous} * 31 + ord({character!r})) "
                 f"% {capacity} = {value}"
             )
+        if linear_probing:
+            home = value
+            steps.append(f"home slot = {home}")
+            if target_slot is not None:
+                offset = 0
+                while (home + offset) % capacity != target_slot:
+                    offset += 1
+                for probe in range(offset + 1):
+                    slot = (home + probe) % capacity
+                    steps.append(
+                        f"probe {probe + 1}: ({home} + {probe}) "
+                        f"% {capacity} = {slot}"
+                    )
         return "\n".join(steps)
 
     def _send_html(self, status: int, document: str) -> None:
@@ -224,7 +267,14 @@ class ShortenerHandler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the URL shortener web server.")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--table-type",
+        choices=("hash", "linear_probing"),
+        default="hash",
+        help="hash table backend (linear probing uses a fixed capacity of 100000)",
+    )
     args = parser.parse_args()
+    configure_table(args.table_type)
 
     with HTTPServer(("0.0.0.0", args.port), ShortenerHandler) as server:
         print(f"Serving URL shortener on port {server.server_address[1]}")

@@ -3,7 +3,6 @@ import unittest
 
 from src import shortener
 
-
 class ShortenerTests(unittest.TestCase):
     def setUp(self):
         # The module-level API keeps in-memory state; reload it for test isolation.
@@ -60,6 +59,13 @@ class ShortenerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             shortener.shorten(url)
 
+    def test_url_of_exactly_2048_characters_is_accepted(self):
+        url = "https://example.com/" + "a" * 2028
+        self.assertEqual(len(url), 2048)
+
+        code = shortener.shorten(url)
+        self.assertEqual(shortener.expand(code), url)
+
     def test_invalid_base62_codes_are_rejected(self):
         for code in ("", "?", "a!"):
             with self.subTest(code=code):
@@ -71,7 +77,6 @@ class ShortenerTests(unittest.TestCase):
             with self.subTest(code=code):
                 with self.assertRaises(KeyError):
                     shortener.expand(code)
-
 
 if __name__ == "__main__":
     unittest.main()

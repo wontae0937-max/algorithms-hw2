@@ -143,6 +143,9 @@ class ShortenerHandler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send_error(400, str(error))
             return
+        except OverflowError:
+            self._send_error(400, "테이블이 가득 찼습니다")
+            return
 
         short_url = self._short_url(code)
         content = (
@@ -170,8 +173,6 @@ class ShortenerHandler(BaseHTTPRequestHandler):
             f"<p>Capacity: {capacity}</p>"
         ]
         for bucket_index, entries in enumerate(buckets):
-            if linear_probing and not entries:
-                continue
             sections.append(
                 f'<section class="bucket"><h2>{section_name} {bucket_index}</h2>'
             )
@@ -237,15 +238,22 @@ class ShortenerHandler(BaseHTTPRequestHandler):
             home = value
             steps.append(f"home slot = {home}")
             if target_slot is not None:
-                offset = 0
-                while (home + offset) % capacity != target_slot:
-                    offset += 1
-                for probe in range(offset + 1):
+                path: list[str] = []
+                for probe in range(capacity):
                     slot = (home + probe) % capacity
+                    is_target = slot == target_slot
                     steps.append(
                         f"probe {probe + 1}: ({home} + {probe}) "
                         f"% {capacity} = {slot}"
                     )
+                    path.append(
+                        f"{slot}({'저장' if is_target else '사용 중'})"
+                    )
+                    if is_target:
+                        break
+                else:
+                    raise RuntimeError("stored slot is outside the probe sequence")
+                steps.append(f"경로: 해시 {home} → " + " → ".join(path))
         return "\n".join(steps)
 
     def _send_html(self, status: int, document: str) -> None:
@@ -271,10 +279,21 @@ def main() -> None:
         "--table-type",
         choices=("hash", "linear_probing"),
         default="hash",
-        help="hash table backend (linear probing uses a fixed capacity of 100000)",
+        help="hash table backend",
+    )
+    parser.add_argument(
+        "--linear-capacity",
+        type=int,
+        default=8,
+        help="fixed capacity for the linear-probing table (default: 8)",
     )
     args = parser.parse_args()
-    configure_table(args.table_type)
+    if args.linear_capacity <= 0:
+        parser.error("--linear-capacity must be a positive integer")
+    configure_table(
+        args.table_type,
+        capacity=args.linear_capacity if args.table_type == "linear_probing" else None,
+    )
 
     with HTTPServer(("0.0.0.0", args.port), ShortenerHandler) as server:
         print(f"Serving URL shortener on port {server.server_address[1]}")

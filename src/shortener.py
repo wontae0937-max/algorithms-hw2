@@ -61,3 +61,13 @@ def expand(code: str) -> str:
     if encode(value) != code:
         raise KeyError(code)
     return _code_to_url.get(code)
+
+
+def url_table_snapshot() -> tuple[int, list[list[tuple[str, str]]]]:
+    """Return a read-only copy of URL-to-code entries grouped by bucket."""
+    capacity = _url_to_code.capacity
+    buckets: list[list[tuple[str, str]]] = [[] for _ in range(capacity)]
+    for node in _url_to_code._entries:
+        index = _url_to_code._index(node.key)
+        buckets[index].append((node.key, node.value))
+    return capacity, buckets

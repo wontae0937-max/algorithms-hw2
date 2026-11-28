@@ -10,7 +10,7 @@ from src.linear_probing import LinearProbingTable
 
 _TableType = Literal["hash", "linear_probing"]
 _Table = HashTable[str] | LinearProbingTable[str]
-_LINEAR_PROBING_CAPACITY = 100_000
+_LINEAR_PROBING_CAPACITY = 8
 
 _url_to_code: _Table = HashTable()
 _code_to_url: _Table = HashTable()

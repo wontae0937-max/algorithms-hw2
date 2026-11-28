@@ -81,5 +81,21 @@ class HashTableTests(unittest.TestCase):
         self.assertEqual(table.last_probe_count, 2)
 
 
+
+
+    def test_index_uses_horner_hash(self):
+        # capacity 8: "a"=97%8=1, "i"=105%8=1, "ab"=(97*31+98)%8=1, "b"=98%8=2
+        # 더하기 해시(97+98=195%8=3)라면 "ab"는 다른 칸으로 가서 실패한다.
+        table = HashTable(capacity=8, max_load=None)
+        table.put("a", 1)
+        table.put("i", 2)
+        table.put("ab", 3)
+
+        self.assertEqual(table.get("ab"), 3)
+        self.assertEqual(table.last_probe_count, 3)
+
+        with self.assertRaises(KeyError):
+            table.get("b")
+        self.assertEqual(table.last_probe_count, 0)
 if __name__ == "__main__":
     unittest.main()
